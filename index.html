@@ -281,7 +281,8 @@
     <button class="btn" style="border-color:var(--danger);color:var(--danger);" onclick="openTumHareketleriTemizleModal()">🗑️ Tüm Hareketleri Temizle</button>
     <button class="btn" style="background:#5B7A6F;border-color:#5B7A6F;color:#fff;" onclick="openYilSonuDevirModal()">📅 Yıl Sonu Devri</button>
     <button class="btn" onclick="openFirmaBilgiModal()">🏢 Firma / IBAN Bilgileri</button>
-    <button class="btn" onclick="cariHesapRaporuOlustur()">📄 Hesap Hareket Raporu (PDF)</button>
+    <button class="btn" onclick="openRaporKlasorModal()">📁 Rapor Klasörü</button>
+    <button class="btn" onclick="hareketRaporuSecimModal()">📄 Hesap Hareket Raporu (PDF)</button>
     <button class="btn" onclick="tumMukelleflerRaporuModal()">📋 Tüm Borçlu/Alacaklı Raporu (PDF)</button>
     <button class="btn" onclick="dosyaJsonDisaAktar()">💾 Yedek Al (.json)</button>
     <button class="btn" onclick="document.getElementById('jsonIceAktarFile').click()">🗄️ Yedekten Yükle</button>
@@ -464,6 +465,127 @@ function aciklamaGecmisiOptions(){
 function tickClock(){ document.getElementById('clock').textContent = new Date().toLocaleTimeString('tr-TR'); }
 
 /* ------------ HTML içeriğini doğrudan .pdf dosyası olarak indir ------------ */
+/* ------------ Tahsilat Makbuzu (Alacak hareketi için PDF) ------------ */
+function sayiyiYaziyaCevir(n){
+  n = Math.round(Number(n)*100)/100;
+  const tl = Math.floor(n), kr = Math.round((n-tl)*100);
+  const birler=['','Bir','İki','Üç','Dört','Beş','Altı','Yedi','Sekiz','Dokuz'];
+  const onlar=['','On','Yirmi','Otuz','Kırk','Elli','Altmış','Yetmiş','Seksen','Doksan'];
+  const uc = (x)=>{
+    const y=Math.floor(x/100), o=Math.floor((x%100)/10), b=x%10;
+    return (y===0?'':(y===1?'Yüz':birler[y]+'Yüz')) + onlar[o] + birler[b];
+  };
+  const yaz = (x)=>{
+    if(x===0) return 'Sıfır';
+    const gruplar=['','Bin','Milyon','Milyar','Trilyon'];
+    let r='', i=0;
+    while(x>0){
+      const g = x%1000;
+      if(g){
+        let t = uc(g);
+        if(i===1 && g===1) t='';
+        r = t + gruplar[i] + r;
+      }
+      x = Math.floor(x/1000); i++;
+    }
+    return r;
+  };
+  let sonuc = yaz(tl) + 'TürkLirası';
+  if(kr>0) sonuc += yaz(kr) + 'Kuruş';
+  return sonuc.replace(/([a-zçğıöşü])([A-ZÇĞİÖŞÜ])/g,'$1 $2');
+}
+async function tahsilatMakbuzuOlustur(id){
+  await raporKlasoruIzin();
+  const h = DB.cariHesap.find(x=>x.id===id);
+  if(!h || h.tur!=='Alacak'){ alert('Makbuz sadece tahsilat (Alacak) hareketleri için hazırlanır.'); return; }
+  const gizliDurum = tutarlarGizli; tutarlarGizli = false;
+  const bakiye = cariBakiyeMap()[h.id];
+  const tutarMetin = Number(h.tutar).toLocaleString('tr-TR',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' ₺';
+  const makbuzNo = `${h.tarih.slice(0,4)}-${String(h.id).padStart(4,'0')}`;
+  const b = firmaBilgisi();
+  const bugun = new Date().toLocaleDateString('tr-TR',{day:'2-digit',month:'long',year:'numeric'});
+  const satir = (e,d)=>`<tr><td style="padding:9px 10px;border-bottom:1px solid #E3E0D6;width:34%;color:#5B6672;">${e}</td><td style="padding:9px 10px;border-bottom:1px solid #E3E0D6;font-weight:600;">${d}</td></tr>`;
+  const icHtml = `
+    <div style="font-family:'Segoe UI', Arial, sans-serif; color:#1B2430; padding:36px; background:#fff;">
+      ${firmaBaslikHtml()}
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:18px;">
+        <h1 style="font-size:24px;letter-spacing:1px;margin:0;">TAHSİLAT MAKBUZU</h1>
+        <div style="text-align:right;font-size:13px;line-height:1.6;">Makbuz No: <strong>${makbuzNo}</strong><br>Tarih: <strong>${fmtDate(h.tarih)}</strong></div>
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:14px;border:1px solid #D8D4C8;">
+        ${satir('Ödemeyi Yapan', esc(h.mukellef))}
+        ${satir('Tahsil Edilen Tutar', `<span style="font-size:17px;">${tutarMetin}</span>`)}
+        ${satir('Yazıyla', esc(sayiyiYaziyaCevir(h.tutar)))}
+        ${satir('Açıklama', esc(h.aciklama))}
+        ${satir('Tahsilat Sonrası Kalan Bakiye', fmtMoney(bakiye))}
+      </table>
+      <p style="font-size:13px;margin:22px 0 0;line-height:1.6;">Yukarıda belirtilen tutar <strong>${esc(h.mukellef)}</strong> tarafından ödenmiş olup tarafımızca tahsil edilmiştir.</p>
+      <div style="display:flex;justify-content:space-between;margin-top:60px;font-size:13px;">
+        <div style="width:44%;text-align:center;"><div style="border-top:1px solid #1B2430;padding-top:6px;">Ödemeyi Yapan<br><span style="color:#5B6672;font-size:12px;">${esc(h.mukellef)}</span></div></div>
+        <div style="width:44%;text-align:center;"><div style="border-top:1px solid #1B2430;padding-top:6px;">Tahsil Eden<br><span style="color:#5B6672;font-size:12px;">${esc(b.unvan||'')}</span></div></div>
+      </div>
+      <div style="margin-top:44px;font-size:11px;color:#9FADB8;">Düzenleme tarihi: ${bugun}</div>
+    </div>`;
+  document.getElementById('status-msg').textContent = 'Makbuz hazırlanıyor…';
+  const ok = await htmlToPdfIndir(icHtml, `Makbuz ${makbuzNo} - ${h.mukellef}.pdf`);
+  tutarlarGizli = gizliDurum;
+  document.getElementById('status-msg').textContent = ok ? 'Tahsilat makbuzu hazırlandı' : 'Hazır';
+}
+
+/* ------------ Raporları bilgisayardaki seçili klasöre kaydet (Chrome/Edge masaüstü) ------------ */
+let raporKlasoru = null;
+async function raporKlasoruYukle(){
+  try{ raporKlasoru = (await idbGet('raporKlasoruHandle')) || null; }catch(e){ raporKlasoru = null; }
+  return raporKlasoru;
+}
+async function raporKlasoruIzin(){
+  try{
+    if(!raporKlasoru) await raporKlasoruYukle();
+    if(!raporKlasoru) return false;
+    if((await raporKlasoru.queryPermission({mode:'readwrite'}))==='granted') return true;
+    return (await raporKlasoru.requestPermission({mode:'readwrite'}))==='granted';
+  }catch(e){ return false; }
+}
+async function raporKlasorunaYaz(blob, ad){
+  try{
+    if(!raporKlasoru || (await raporKlasoru.queryPermission({mode:'readwrite'}))!=='granted') return false;
+    const fh = await raporKlasoru.getFileHandle(ad, {create:true});
+    const w = await fh.createWritable();
+    await w.write(blob); await w.close();
+    document.getElementById('status-msg').textContent = `📁 Kaydedildi: ${raporKlasoru.name} / ${ad}`;
+    return true;
+  }catch(e){ console.error(e); return false; }
+}
+async function openRaporKlasorModal(){
+  await raporKlasoruYukle();
+  renderModal(`
+    <h3>📁 Rapor Klasörü</h3>
+    <p style="font-size:12.5px;color:var(--ink-soft);margin:-6px 0 14px;">PDF raporlar indirilenler yerine seçtiğiniz klasöre mükellef adıyla kaydedilir. Örn. önce D: sürücüsünde <strong>Raporlar</strong> adlı bir klasör açıp onu seçin (sürücünün kendisi seçilemez).</p>
+    <p style="font-size:13px;">Seçili klasör: <strong>${raporKlasoru?esc(raporKlasoru.name):'yok (indirilenlere iner)'}</strong></p>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal()">Kapat</button>
+      ${raporKlasoru?'<button class="btn" style="border-color:var(--danger);color:var(--danger);" onclick="raporKlasoruKaldir()">Kaldır</button>':''}
+      <button class="btn primary" onclick="raporKlasoruSec()">Klasör Seç</button>
+    </div>
+  `);
+}
+async function raporKlasoruSec(){
+  if(typeof window.showDirectoryPicker !== 'function'){ alert('Bu özellik sadece bilgisayarda Chrome veya Edge ile çalışır. Telefonda raporlar indirilenlere iner.'); return; }
+  try{
+    const h = await window.showDirectoryPicker({id:'cariRaporlar', mode:'readwrite'});
+    raporKlasoru = h;
+    await idbSet('raporKlasoruHandle', h);
+    document.getElementById('status-msg').textContent = `📁 Rapor klasörü: ${h.name}`;
+    closeModal();
+  }catch(e){ /* kullanıcı vazgeçti */ }
+}
+async function raporKlasoruKaldir(){
+  raporKlasoru = null;
+  try{ await idbSet('raporKlasoruHandle', null); }catch(e){}
+  closeModal();
+  document.getElementById('status-msg').textContent = 'Rapor klasörü kaldırıldı';
+}
+
 async function htmlToPdfIndir(ivHtml, dosyaAdi){
   if(typeof html2canvas === 'undefined' || typeof window.jspdf === 'undefined'){
     alert('PDF kütüphaneleri yüklenemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.');
@@ -494,7 +616,9 @@ async function htmlToPdfIndir(ivHtml, dosyaAdi){
       yPozisyon += sayfaYukseklik;
       ilkSayfa = false;
     }
-    pdf.save(dosyaAdi);
+    const temizAd = String(dosyaAdi).replace(/[\\/:*?"<>|]+/g,'-');
+    const klasorYazildi = await raporKlasorunaYaz(pdf.output('blob'), temizAd);
+    if(!klasorYazildi) pdf.save(temizAd);
     return true;
   }catch(err){
     console.error(err);
@@ -835,6 +959,7 @@ function deleteKasaHareket(id){
   document.getElementById('status-msg').textContent = 'Kasa hareketi silindi';
 }
 async function kasaHareketRaporuOlustur(){
+  await raporKlasoruIzin();
   if(!DB.kasaHareket.length){ alert('Kasa hareketi bulunamadı.'); return; }
   const gizliDurum = tutarlarGizli;
   tutarlarGizli = false;
@@ -1010,6 +1135,7 @@ function openHareketDetayModal(mukellef){
             <td data-label="Tutar">${fmtMoney(h.tutar)}</td>
             <td data-label="Bakiye"><strong style="color:${bakiyeMapTum[h.id]>0?'var(--danger)':bakiyeMapTum[h.id]<0?'var(--accent)':'inherit'}">${fmtMoney(bakiyeMapTum[h.id])}</strong></td>
             <td class="cell-actions"><div class="row-actions">
+              ${h.tur==='Alacak'?`<button class="icon-btn" title="Tahsilat Makbuzu (PDF)" onclick="tahsilatMakbuzuOlustur(${h.id})">🧾</button>`:''}
               <button class="icon-btn" onclick="openCariHesapModal(${h.id})">✎</button>
               <button class="icon-btn del" onclick="deleteCariHesap(${h.id})">🗑</button>
             </div></td>
@@ -1594,8 +1720,75 @@ function firmaIbanHtml(){
   </div>`;
 }
 
+/* ------------ Hesap Hareket Raporu — birden fazla mükellef seçerek ------------ */
+function hareketRaporuSecimModal(){
+  const mukellefler = mukellefListesiCikar();
+  const onSecili = aktifMukellefFiltre || '';
+  renderModal(`
+    <h3>📄 Hesap Hareket Raporu</h3>
+    <p style="font-size:12.5px;color:var(--ink-soft);margin:-6px 0 12px;">Rapora eklemek istediğiniz mükellefleri seçin. Seçilen yıl/ay filtresi rapora uygulanır. Seçilen her mükellef için ayrı bir PDF indirilir (tarayıcı birden fazla indirme için izin isteyebilir).</p>
+    <div class="field">
+      <input id="rapor-mukellef-ara" placeholder="Mükellef ara…" oninput="raporMukellefAra()">
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12.5px;">
+      <button type="button" onclick="raporMukellefTumunuSec()" style="border:none;background:none;color:var(--accent);cursor:pointer;">Görünenlerin Tümünü Seç/Kaldır</button>
+      <span id="rapor-secim-sayac" style="color:var(--ink-soft);"></span>
+    </div>
+    <div id="rapor-mukellef-listesi" style="max-height:300px;overflow-y:auto;border:1px solid var(--line);border-radius:7px;padding:8px;background:#FCFBF9;">
+      ${mukellefler.map(m=>`
+        <label class="rapor-mukellef-satir" data-ad="${esc(m.toLocaleLowerCase('tr'))}" style="display:flex;align-items:center;gap:8px;padding:5px 2px;font-size:13px;cursor:pointer;">
+          <input type="checkbox" class="rapor-mukellef-check" value="${esc(m)}" ${m===onSecili?'checked':''} onchange="raporSecimSayac()" style="width:auto;">
+          ${esc(m)}
+        </label>`).join('') || '<div style="color:var(--ink-soft);font-size:12.5px;">Kayıtlı mükellef yok.</div>'}
+    </div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal()">Vazgeç</button>
+      <button class="btn primary" onclick="seciliMukellefRaporuOlustur()">Rapor Oluştur</button>
+    </div>
+  `, true);
+  raporSecimSayac();
+}
+function raporMukellefAra(){
+  const q = (document.getElementById('rapor-mukellef-ara').value||'').toLocaleLowerCase('tr');
+  document.querySelectorAll('.rapor-mukellef-satir').forEach(l=>{ l.style.display = l.dataset.ad.includes(q) ? 'flex' : 'none'; });
+}
+function raporMukellefTumunuSec(){
+  const gorunen = Array.from(document.querySelectorAll('.rapor-mukellef-satir')).filter(l=>l.style.display!=='none').map(l=>l.querySelector('input'));
+  const hepsi = gorunen.every(k=>k.checked);
+  gorunen.forEach(k=>k.checked = !hepsi);
+  raporSecimSayac();
+}
+function raporSecimSayac(){
+  const n = document.querySelectorAll('.rapor-mukellef-check:checked').length;
+  const el = document.getElementById('rapor-secim-sayac'); if(el) el.textContent = `${n} mükellef seçili`;
+}
+async function seciliMukellefRaporuOlustur(){
+  const secilen = Array.from(document.querySelectorAll('.rapor-mukellef-check:checked')).map(k=>k.value);
+  if(!secilen.length){ alert('En az bir mükellef seçin.'); return; }
+  closeModal();
+  await raporKlasoruIzin();
+  if(secilen.length===1) cariHesapRaporuOlustur(secilen[0]);
+  else cokluMukellefRaporuOlustur(secilen);
+}
+async function cokluMukellefRaporuOlustur(liste){
+  const yilF = document.getElementById('cari-yil-filter')?.value || '';
+  const ayF = document.getElementById('cari-ay-filter')?.value || '';
+  const sirali = [...liste].sort((a,b)=>a.localeCompare(b,'tr'));
+  const hareketli = sirali.filter(m=>DB.cariHesap.some(h=>h.mukellef===m && (!yilF||h.tarih.slice(0,4)===yilF) && (!ayF||h.tarih.slice(5,7)===ayF)));
+  const atlanan = sirali.filter(m=>!hareketli.includes(m));
+  if(!hareketli.length){ alert('Seçilen mükelleflerin bu dönemde hareketi yok.'); return; }
+  for(let i=0;i<hareketli.length;i++){
+    document.getElementById('status-msg').textContent = `Rapor hazırlanıyor… (${i+1}/${hareketli.length}) ${hareketli[i]}`;
+    await cariHesapRaporuOlustur(hareketli[i]);
+    await new Promise(r=>setTimeout(r,700));
+  }
+  document.getElementById('status-msg').textContent = `${hareketli.length} mükellef için ayrı ayrı PDF indirildi`;
+  if(atlanan.length) alert(`${hareketli.length} rapor indirildi.\nBu dönemde hareketi olmadığı için atlananlar:\n- ${atlanan.join('\n- ')}`);
+}
+
 /* ------------ Hesap Hareket Raporu (yazdırma penceresi üzerinden PDF) ------------ */
 async function cariHesapRaporuOlustur(mukellefParam){
+  await raporKlasoruIzin();
   const f = mukellefParam || aktifMukellefFiltre || '';
   if(!f){ alert('Lütfen önce yukarıdaki filtreden bir mükellef seçin, ardından raporu oluşturun.'); return; }
   const gizliDurum = tutarlarGizli;
@@ -1650,7 +1843,7 @@ async function cariHesapRaporuOlustur(mukellefParam){
     </div>`;
 
   document.getElementById('status-msg').textContent = 'PDF oluşturuluyor…';
-  const basarili = await htmlToPdfIndir(icHtml, `cari-hesap-${f.replace(/[^a-zA-Z0-9ğüşöçıİĞÜŞÖÇ]/g,'-')}-${new Date().toISOString().slice(0,10)}.pdf`);
+  const basarili = await htmlToPdfIndir(icHtml, `${f} - ${donemEtiketi}.pdf`);
   tutarlarGizli = gizliDurum;
   document.getElementById('status-msg').textContent = basarili ? `"${f}" için PDF indirildi` : 'Hazır';
 }
@@ -1694,6 +1887,7 @@ function tumMukelleflerRaporuModal(){
   `);
 }
 async function tumMukelleflerRaporuOlustur(){
+  await raporKlasoruIzin();
   const kapsam = val('f-raporKapsam') || 'tumu';
   const aciklamaFiltre = val('f-raporAciklamaFiltre');
   const ozet = cariOzetFiltreli(aciklamaFiltre);
