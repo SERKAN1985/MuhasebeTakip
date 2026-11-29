@@ -232,7 +232,7 @@
 </div>
 
 <div class="titlebar">
-  <span>💰 Cari Hesap Takip</span>
+  <span style="display:flex;align-items:center;gap:8px;"><img id="titlebar-logo" alt="" style="display:none;height:26px;max-width:120px;object-fit:contain;border-radius:3px;"><span id="titlebar-baslik">💰 Cari Hesap Takip</span></span>
   <button id="tutar-gizle-btn" class="icon-btn" style="margin-left:auto;margin-right:10px;color:#F3F1EB;font-size:16px;" onclick="tutarGizleAcKapat()" title="Tutarları gizle/göster">👁️</button>
   <span class="clock" id="clock">--:--:--</span>
 </div>
@@ -631,7 +631,17 @@ function saveMukellefEkle(){
   kaydet();
   document.getElementById('status-msg').textContent = `"${isim}" eklendi`;
 }
+function logoUygula(){
+  const b = firmaBilgisi();
+  const img = document.getElementById('titlebar-logo');
+  if(img){ if(b.logo){ img.src = b.logo; img.style.display=''; } else { img.removeAttribute('src'); img.style.display='none'; } }
+  const baslik = document.getElementById('titlebar-baslik');
+  if(baslik) baslik.textContent = b.logo ? (b.unvan || 'Cari Hesap Takip') : '💰 Cari Hesap Takip';
+  let ik = document.querySelector('link[rel="icon"]');
+  if(ik && b.logo) ik.href = b.logo;
+}
 function renderCariHesap(){
+  logoUygula();
   renderMukellefSidebar();
   const filterSel = document.getElementById('cari-mukellef-filter');
   const mevcut = aktifMukellefFiltre;
@@ -1478,17 +1488,51 @@ function dosyaJsonIceAktar(event){
 
 /* ------------ Firma / IBAN bilgileri (raporların başlık ve alt bilgisinde kullanılır) ------------ */
 function firmaBilgisi(){
-  return Object.assign({unvan:'',vergiDairesi:'',vergiNo:'',adres:'',telefon:'',eposta:'',hesapSahibi:'',banka1:'',iban1:'',banka2:'',iban2:''}, DB.firmaBilgi||{});
+  return Object.assign({unvan:'',vergiDairesi:'',vergiNo:'',adres:'',telefon:'',eposta:'',hesapSahibi:'',logo:'',banka1:'',iban1:'',banka2:'',iban2:''}, DB.firmaBilgi||{});
 }
 function ibanBicimle(v){
   const t = String(v||'').replace(/\s+/g,'').toUpperCase();
   return t.replace(/(.{4})/g,'$1 ').trim();
 }
+window.__logoGecici = undefined;
+function logoSecildi(ev){
+  const f = ev.target.files[0]; if(!f) return;
+  const rd = new FileReader();
+  rd.onload = ()=>{
+    const im = new Image();
+    im.onload = ()=>{
+      const oran = Math.min(1, 240/im.width, 120/im.height);
+      const c = document.createElement('canvas');
+      c.width = Math.max(1,Math.round(im.width*oran)); c.height = Math.max(1,Math.round(im.height*oran));
+      c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+      window.__logoGecici = c.toDataURL('image/png');
+      const on = document.getElementById('f-logoOnizleme');
+      on.src = window.__logoGecici; on.style.display='';
+    };
+    im.onerror = ()=>alert('Görsel okunamadı. PNG veya JPG deneyin.');
+    im.src = rd.result;
+  };
+  rd.readAsDataURL(f);
+}
+function logoKaldir(){
+  window.__logoGecici = '';
+  const on = document.getElementById('f-logoOnizleme');
+  on.removeAttribute('src'); on.style.display='none';
+  const fi = document.getElementById('f-firmaLogo'); if(fi) fi.value='';
+}
 function openFirmaBilgiModal(){
+  window.__logoGecici = undefined;
   const b = firmaBilgisi();
   renderModal(`
     <h3>🏢 Firma / IBAN Bilgileri</h3>
     <p style="font-size:12.5px;color:var(--ink-soft);margin:-6px 0 14px;">Bu bilgiler PDF raporların başında (firma) ve sonunda (IBAN) otomatik yer alır. Boş bıraktığınız alanlar raporda görünmez.</p>
+    <div class="field"><label>Logo (uygulama başlığında ve raporlarda görünür)</label>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <img id="f-logoOnizleme" alt="" style="height:44px;max-width:140px;object-fit:contain;border:1px solid var(--line);border-radius:6px;padding:3px;background:#fff;${b.logo?'':'display:none;'}" ${b.logo?`src="${b.logo}"`:''}>
+        <input id="f-firmaLogo" type="file" accept="image/*" onchange="logoSecildi(event)" style="flex:1;min-width:160px;">
+        <button type="button" class="btn" onclick="logoKaldir()">Kaldır</button>
+      </div>
+    </div>
     <div class="field"><label>Firma / Büro Ünvanı</label><input id="f-firmaUnvan" value="${esc(b.unvan)}" placeholder="Örn. Çetin Mali Müşavirlik"></div>
     <div class="field"><label>Vergi Dairesi</label><input id="f-firmaVd" value="${esc(b.vergiDairesi)}"></div>
     <div class="field"><label>Vergi No / T.C. Kimlik No</label><input id="f-firmaVno" value="${esc(b.vergiNo)}"></div>
@@ -1511,12 +1555,14 @@ function saveFirmaBilgi(){
     unvan: val('f-firmaUnvan'), vergiDairesi: val('f-firmaVd'), vergiNo: val('f-firmaVno'),
     adres: val('f-firmaAdres'), telefon: val('f-firmaTel'), eposta: val('f-firmaEposta'),
     hesapSahibi: val('f-firmaHesapSahibi'),
+    logo: window.__logoGecici !== undefined ? window.__logoGecici : firmaBilgisi().logo,
     banka1: val('f-firmaBanka1'), iban1: ibanBicimle(val('f-firmaIban1')),
     banka2: val('f-firmaBanka2'), iban2: ibanBicimle(val('f-firmaIban2'))
   };
   const gecersiz = [b.iban1,b.iban2].filter(i=>i && i.replace(/\s/g,'').length!==26);
   if(gecersiz.length && !confirm('IBAN 26 karakter (TR + 24 rakam) olmalıdır. Yine de kaydedilsin mi?')) return;
   DB.firmaBilgi = b;
+  logoUygula();
   kaydet();
   closeModal();
   document.getElementById('status-msg').textContent = 'Firma bilgileri kaydedildi';
@@ -1525,12 +1571,15 @@ function firmaBaslikHtml(){
   const b = firmaBilgisi();
   const satir1 = [b.vergiDairesi && `V.D.: ${esc(b.vergiDairesi)}`, b.vergiNo && `V.No: ${esc(b.vergiNo)}`].filter(Boolean).join(' · ');
   const satir2 = [b.telefon && `Tel: ${esc(b.telefon)}`, b.eposta && esc(b.eposta)].filter(Boolean).join(' · ');
-  if(!b.unvan && !satir1 && !b.adres && !satir2) return '';
-  return `<div style="border-bottom:2px solid #1B2430;padding-bottom:12px;margin-bottom:18px;line-height:1.5;">
+  if(!b.logo && !b.unvan && !satir1 && !b.adres && !satir2) return '';
+  return `<div style="border-bottom:2px solid #1B2430;padding-bottom:12px;margin-bottom:18px;line-height:1.5;display:flex;align-items:center;gap:14px;">
+    ${b.logo?`<img src="${b.logo}" style="height:54px;max-width:160px;object-fit:contain;">`:''}
+    <div>
     ${b.unvan?`<div style="font-size:17px;font-weight:700;">${esc(b.unvan)}</div>`:''}
     ${satir1?`<div style="font-size:12px;color:#5B6672;">${satir1}</div>`:''}
     ${b.adres?`<div style="font-size:12px;color:#5B6672;">${esc(b.adres)}</div>`:''}
     ${satir2?`<div style="font-size:12px;color:#5B6672;">${satir2}</div>`:''}
+    </div>
   </div>`;
 }
 function firmaIbanHtml(){
